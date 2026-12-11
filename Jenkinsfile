@@ -38,5 +38,8 @@ pipeline {
         failure {
             echo 'Something broke: open the red stage and read the log.'
         }
+        cleanup {
+            deleteDir()       // delete the workspace after every build
+        }
     }
 }
