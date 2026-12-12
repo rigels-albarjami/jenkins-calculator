@@ -7,7 +7,8 @@ OPERATIONS = {"add": add, "subtract": subtract, "multiply": multiply, "divide": 
 
 @app.get("/")
 def index():
-    return jsonify(app="jenkins-calculator", version=VERSION, message="Deployed by Jenkins")
+    return jsonify(app="jenkins-calculator", version=VERSION)
+
 
 @app.get("/health")
 def health():
