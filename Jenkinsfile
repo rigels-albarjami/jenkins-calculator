@@ -1,6 +1,9 @@
 pipeline {
-    
     agent any
+
+    environment {
+        IMAGE = 'rig97/jenkins-calculator'
+    }
 
     stages {
         stage('Python CI') {
@@ -26,12 +29,29 @@ pipeline {
         }
         stage('Build image') {
             steps {
-                sh 'docker build -t jenkins-calculator:${GIT_COMMIT} .'
+                sh 'docker build -t $IMAGE:$GIT_COMMIT .'
             }
         }
         stage('Smoke test image') {
             steps {
-                sh 'docker run --rm jenkins-calculator:${GIT_COMMIT}'
+                sh 'docker run --rm $IMAGE:$GIT_COMMIT'
+            }
+        }
+        stage('Push image') {
+            when { branch 'main' }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                                                  usernameVariable: 'DOCKER_USER',
+                                                  passwordVariable: 'DOCKER_TOKEN')]) {
+                    sh '''
+                        export DOCKER_CONFIG="$WORKSPACE/.docker-config"
+                        echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USER" --password-stdin
+                        docker push $IMAGE:$GIT_COMMIT
+                        docker tag $IMAGE:$GIT_COMMIT $IMAGE:latest
+                        docker push $IMAGE:latest
+                        docker logout
+                    '''
+                }
             }
         }
     }
@@ -47,7 +67,7 @@ pipeline {
             echo 'Something broke: open the red stage and read the log.'
         }
         cleanup {
-            sh 'docker rmi jenkins-calculator:${GIT_COMMIT} || true'
+            sh 'docker rmi $IMAGE:$GIT_COMMIT $IMAGE:latest || true'
             deleteDir()
         }
     }
