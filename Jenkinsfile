@@ -17,7 +17,7 @@ pipeline {
                 stage('Install') {
                     steps {
                         sh 'python3 -m venv venv'
-                        sh 'venv/bin/pip install -r requirements.txt'
+                        sh 'venv/bin/pip install -r requirements-dev.txt'
                     }
                 }
                 stage('Test') {
@@ -29,12 +29,28 @@ pipeline {
         }
         stage('Build image') {
             steps {
-                sh 'docker build -t $IMAGE:$GIT_COMMIT .'
+                sh 'docker build --build-arg APP_VERSION=$GIT_COMMIT -t $IMAGE:$GIT_COMMIT .'
             }
         }
         stage('Smoke test image') {
             steps {
-                sh 'docker run --rm $IMAGE:$GIT_COMMIT'
+                sh '''
+                    docker run -d --name smoke-$GIT_COMMIT $IMAGE:$GIT_COMMIT
+                    for i in 1 2 3 4 5 6 7 8 9 10; do
+                        if docker exec smoke-$GIT_COMMIT python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:5000/health').read().decode())"; then
+                            exit 0
+                        fi
+                        sleep 1
+                    done
+                    echo "Health check failed. Container logs:"
+                    docker logs smoke-$GIT_COMMIT
+                    exit 1
+                '''
+            }
+            post {
+                always {
+                    sh 'docker rm -f smoke-$GIT_COMMIT || true'
+                }
             }
         }
         stage('Push image') {
@@ -54,6 +70,15 @@ pipeline {
                 }
             }
         }
+        stage('Deploy') {
+            when { branch 'main' }
+            steps {
+                sh '''
+                    docker rm -f calculator || true
+                    docker run -d --name calculator --restart unless-stopped -p 5050:5000 $IMAGE:$GIT_COMMIT
+                '''
+            }
+        }
     }
 
     post {
@@ -61,7 +86,7 @@ pipeline {
             junit allowEmptyResults: true, testResults: 'results.xml'
         }
         success {
-            echo 'Everything OK: tests passed and the image works!'
+            echo 'Everything OK: tested, packaged and (on main) deployed!'
         }
         failure {
             echo 'Something broke: open the red stage and read the log.'

@@ -3,12 +3,19 @@ FROM python:3.12.16-slim
 
 WORKDIR /app
 
-# Only what the app needs to run: no tests, no pytest
+# Dependencies first: this layer is cached until requirements.txt changes
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
 COPY app/ app/
-COPY main.py .
 
 # Don't run the app as root
 RUN useradd --create-home appuser
 USER appuser
 
-CMD ["python", "main.py"]
+# Version shown by the app, set by Jenkins at build time
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+
+EXPOSE 5000
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "app.web:app"]
