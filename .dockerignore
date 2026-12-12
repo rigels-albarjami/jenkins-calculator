@@ -1,0 +1,8 @@
+.git
+venv
+tests
+results.xml
+Jenkinsfile
+jenkins-setup
+__pycache__
+*.pyc
