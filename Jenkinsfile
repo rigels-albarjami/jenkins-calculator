@@ -1,45 +1,54 @@
 pipeline {
-    agent {
-        docker {
-            image 'python:3.12-slim'
-        }
-    }
+    
+    agent any
+
     stages {
-        stage('Get the code') {
-            steps {
-                checkout scm
+        stage('Python CI') {
+            agent {
+                docker {
+                    image 'python:3.12.16-slim'
+                    reuseNode true
+                }
+            }
+            stages {
+                stage('Install') {
+                    steps {
+                        sh 'python3 -m venv venv'
+                        sh 'venv/bin/pip install -r requirements.txt'
+                    }
+                }
+                stage('Test') {
+                    steps {
+                        sh 'venv/bin/pytest --junitxml=results.xml'
+                    }
+                }
             }
         }
-        stage('Install') {
+        stage('Build image') {
             steps {
-                sh 'python3 -m venv venv'
-                sh 'venv/bin/pip install -r requirements.txt'
+                sh 'docker build -t jenkins-calculator:${GIT_COMMIT} .'
             }
         }
-        stage('Test') {
+        stage('Smoke test image') {
             steps {
-                sh 'venv/bin/pytest --junitxml=results.xml'
-            }
-        }
-        stage('Run the app') {
-            steps {
-                sh 'venv/bin/python main.py'
+                sh 'docker run --rm jenkins-calculator:${GIT_COMMIT}'
             }
         }
     }
 
     post {
         always {
-            junit 'results.xml'
+            junit allowEmptyResults: true, testResults: 'results.xml'
         }
         success {
-            echo 'Everything OK: all tests passed and the app runs!'
+            echo 'Everything OK: tests passed and the image works!'
         }
         failure {
             echo 'Something broke: open the red stage and read the log.'
         }
         cleanup {
-            deleteDir()       // delete the workspace after every build
+            sh 'docker rmi jenkins-calculator:${GIT_COMMIT} || true'
+            deleteDir()
         }
     }
 }
