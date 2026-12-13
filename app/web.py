@@ -1,9 +1,15 @@
 import os
+
 from flask import Flask, jsonify, request
+
 from app.calculator import add, divide, multiply, subtract
+
+
 app = Flask(__name__)
 VERSION = os.environ.get("APP_VERSION", "dev")
+
 OPERATIONS = {"add": add, "subtract": subtract, "multiply": multiply, "divide": divide}
+
 
 @app.get("/")
 def index():
