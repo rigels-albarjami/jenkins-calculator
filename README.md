@@ -1,77 +1,122 @@
 # Jenkins Calculator
-
-A tiny Python project made only to practice Jenkins.
-
+ 
+A small Python web service used to practise a complete CI/CD pipeline with Jenkins and Docker.
+ 
+Every pull request is tested automatically and can only be merged when the Jenkins check is green.
+Every merge to `main` is packaged as a Docker image, pushed to Docker Hub and deployed.
+ 
+## Pipeline
+ 
+```mermaid
+flowchart LR
+    A[Checkout] --> B[Install + Test<br/>python:3.12.16-slim agent]
+    B --> C[Build image<br/>tag = commit SHA]
+    C --> D[Smoke test<br/>GET /health]
+    D --> E{branch = main?}
+    E -- no --> F[Report pr-merge check to GitHub]
+    E -- yes --> G[Push to Docker Hub]
+    G --> H[Deploy on port 5050]
+```
+ 
+| Stage | What it does | Runs on |
+| --- | --- | --- |
+| Install | Creates a virtualenv and installs `requirements-dev.txt` | every build, in a `python:3.12.16-slim` Docker agent |
+| Test | Runs pytest and writes a JUnit report | every build, in the same agent |
+| Build image | Builds the app image, tagged with the commit SHA | every build |
+| Smoke test image | Starts the image and checks `/health` (up to 10 tries) | every build |
+| Push image | Pushes `rig97/jenkins-calculator:<sha>` and `:latest` to Docker Hub | `main` only |
+| Deploy | Replaces the `calculator` container with the new image | `main` only |
+ 
+After every build the pipeline publishes the test report and removes its images, containers and workspace.
+ 
+The `main` branch is protected: changes go through pull requests, and the Jenkins `pr-merge` check must pass before merging.
+ 
+## Project structure
+ 
 ```
 jenkins-calculator/
-├── app/calculator.py        # the "app": 4 math functions
-├── tests/test_calculator.py # the tests Jenkins will run
-├── main.py                  # runs the app and prints results
-├── requirements.txt         # dependencies (just pytest)
-├── pytest.ini               # tells pytest where the code is
-├── Jenkinsfile              # the checklist Jenkins follows
-└── jenkins-setup/Dockerfile # Jenkins with Python installed
+├── app/
+│   ├── calculator.py        # add, subtract, multiply, divide
+│   └── web.py               # Flask web service
+├── tests/                   # pytest tests for the functions and the API
+├── Dockerfile               # app image (gunicorn, non-root user)
+├── Jenkinsfile              # CI/CD pipeline
+├── requirements.txt         # runtime dependencies
+├── requirements-dev.txt     # runtime + test dependencies
+└── jenkins-setup/
+    ├── Dockerfile           # Jenkins image with the Docker CLI
+    └── run-jenkins.sh       # starts the Jenkins container
 ```
-CI: Jenkins multibranch pipeline
-
-## 1. Try it on your computer first (optional)
-
+ 
+## API
+ 
+| Endpoint | Example response |
+| --- | --- |
+| `GET /` | `{"app": "jenkins-calculator", "version": "<commit SHA>"}` |
+| `GET /health` | `{"status": "ok"}` |
+| `GET /add?a=2&b=3` | `{"result": 5.0}` |
+| `GET /subtract`, `/multiply`, `/divide` | same parameters as `/add` |
+ 
+Invalid input or division by zero returns `400`; an unknown operation returns `404`.
+ 
+## Run locally
+ 
+Tests:
+ 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -r requirements.txt
+venv/bin/pip install -r requirements-dev.txt
 venv/bin/pytest
-venv/bin/python main.py
 ```
-
-## 2. Put the project on GitHub
-
-Create a new **public** repository (e.g. `jenkins-calculator`) and push this folder to it:
-
+ 
+The app in Docker:
+ 
 ```bash
-git init
-git add .
-git commit -m "First version"
-git branch -M main
-git remote add origin https://github.com/<your-user>/jenkins-calculator.git
-git push -u origin main
+docker build --build-arg APP_VERSION=local -t jenkins-calculator:local .
+docker run --rm -p 5050:5000 jenkins-calculator:local
 ```
-
-## 3. Start Jenkins with Docker
-
+ 
+Then open http://localhost:5050.
+ 
+Or run the latest published image:
+ 
 ```bash
-docker build -t my-jenkins ./jenkins-setup
-docker run -d --name jenkins -p 8080:8080 -v jenkins_home:/var/jenkins_home my-jenkins
+docker run --rm -p 5050:5000 rig97/jenkins-calculator:latest
 ```
-
-Get the first-login password:
-
-```bash
-docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
-```
-
-Open http://localhost:8080, paste the password, choose **Install suggested plugins**, and create your admin user.
-
-## 4. Create the job
-
-1. **New Item** → name `jenkins-calculator` → choose **Pipeline** → OK
-2. Scroll to the **Pipeline** section
-3. Definition: **Pipeline script from SCM**
-4. SCM: **Git**, Repository URL: your GitHub repo URL
-5. Branch Specifier: `*/main`
-6. Script Path: `Jenkinsfile`
-7. **Save**
-
-## 5. Run it
-
-Click **Build Now**. Open the build and look at the stages: they should all turn green.
-Check **Console Output** to see every command Jenkins ran, and **Test Result** to see the 5 tests.
-
-## 6. Break it on purpose
-
-In `app/calculator.py` change `return a + b` into `return a - b`, then commit and push.
-Click **Build Now** again: the **Test** stage turns red, **Run the app** is skipped,
-and the test report shows exactly which test failed. Fix it, push, build: green again.
-
-> Note: Jenkins runs on `localhost`, so GitHub can't notify it automatically (webhooks need a public address).
-> For now start builds with **Build Now**, or enable **Poll SCM** with schedule `H/2 * * * *`
-> so Jenkins checks GitHub for new commits every 2 minutes.
+ 
+## Jenkins setup
+ 
+Requires Docker Desktop.
+ 
+1. Build and start Jenkins:
+ 
+   ```bash
+   docker build -t my-jenkins ./jenkins-setup
+   ./jenkins-setup/run-jenkins.sh
+   ```
+ 
+   Jenkins runs at http://localhost:8081. Its data is kept in the `jenkins_home` volume, and the Docker socket is mounted so the pipeline can start containers.
+ 
+2. Make sure these plugins are installed: **Docker Pipeline** and **GitHub Branch Source**.
+ 
+3. Add two credentials (Manage Jenkins → Credentials), both of kind *Username with password*:
+ 
+   | ID | Content |
+   | --- | --- |
+   | `github-token` | GitHub username + fine-grained token (contents and pull requests read, commit statuses read/write) |
+   | `dockerhub-creds` | Docker Hub username + access token (read & write) |
+ 
+4. Create a **Multibranch Pipeline** job with a GitHub branch source pointing to this repository, using the `github-token` credential.
+ 
+## Rollback
+ 
+Every image is tagged with its commit SHA, so any previous version can be restored:
+ 
+- **Standard:** revert the pull request on GitHub (or `git revert -m 1 <merge-sha>`) and merge the revert. The pipeline tests and deploys it like any other change.
+- **Emergency:** run the previous image directly, then follow up with a revert so Git matches what is running:
+ 
+  ```bash
+  docker rm -f calculator
+  docker run -d --name calculator --restart unless-stopped -p 5050:5000 rig97/jenkins-calculator:<previous-sha>
+  ```
+ 
